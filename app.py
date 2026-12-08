@@ -655,6 +655,8 @@ def make_pdf_grayscale(pdf_path):
     True Grayscale Monochrome Enforcement:
     Converts all pages of a PDF into 8-bit DeviceGray monochrome (CS_GRAY).
     Physically strips all RGB & CMYK color channels so color printers CANNOT print color.
+    Uses clean (0, 0, w, h) page bounds (new_page.rect) to prevent scientific-notation
+    coordinate errors (e.g. 3.05176e-05) or shifted CropBox offsets that render blank pages.
     """
     try:
         pdf_path = Path(pdf_path)
@@ -663,9 +665,12 @@ def make_pdf_grayscale(pdf_path):
         doc = fitz.open(str(pdf_path))
         new_doc = fitz.open()
         for page in doc:
-            pix = page.get_pixmap(dpi=300, colorspace=fitz.csGRAY)
-            new_page = new_doc.new_page(width=page.rect.width, height=page.rect.height)
-            new_page.insert_image(page.rect, pixmap=pix)
+            pix = page.get_pixmap(dpi=300, colorspace=fitz.csGRAY, alpha=False)
+            w = max(10.0, round(float(page.rect.width), 2))
+            h = max(10.0, round(float(page.rect.height), 2))
+            new_page = new_doc.new_page(width=w, height=h)
+            new_page.insert_image(new_page.rect, pixmap=pix)
+            pix = None
         temp_path = pdf_path.parent / f"{pdf_path.stem}_temp_gray.pdf"
         new_doc.save(str(temp_path), garbage=4, deflate=True)
         new_doc.close()
