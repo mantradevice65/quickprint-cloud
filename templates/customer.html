@@ -992,24 +992,14 @@
         <span id="lblStep1DocTitle">Upload Documents (PDF / Images)</span>
       </div>
 
-      <!-- UNIFIED TAP TO UPLOAD DOCUMENTS BOX (Includes Files/Gallery + Camera inside one box) -->
+      <!-- CLEAN SINGLE TAP TO UPLOAD DOCUMENTS BOX -->
       <div class="upload-zone" id="dropZone" onclick="document.getElementById('fileInput').click()">
         <div class="upload-icon">📄</div>
         <h3 id="dropZoneTitle">Tap to Upload Documents</h3>
         <p id="dropZoneSub">Supports ALL Files: PDF, Photos, PSD, CDR, HEIC, Word, Excel &amp; more (Multi-Files)</p>
-        <div style="display:grid; grid-template-columns: 1fr 1fr; gap:10px; margin-top:16px;">
-          <button type="button" class="action-btn" onclick="event.stopPropagation(); document.getElementById('fileInput').click();" style="background:#eff6ff; border-color:#bfdbfe; color:#1d4ed8; font-size:12px; padding:10px 8px; flex-direction:column; gap:4px; border-radius:12px; font-weight:800;">
-            <span style="font-size:20px;">📁</span>
-            <span id="lblBtnPhoneFiles">Phone Files / Gallery</span>
-          </button>
-          <button type="button" class="action-btn" onclick="event.stopPropagation(); document.getElementById('cameraInput').click();" style="background:#fefce8; border-color:#fde047; color:#a16207; font-size:12px; padding:10px 8px; flex-direction:column; gap:4px; border-radius:12px; font-weight:800;">
-            <span style="font-size:20px;">📸</span>
-            <span id="lblBtnCameraScan">Camera Photo Scan</span>
-          </button>
-        </div>
       </div>
       <input type="file" id="cameraInput" accept="image/*" capture="environment" style="display:none;" onchange="handleMultipleFiles(event)">
-      <input type="file" id="fileInput" accept="*/*" multiple style="display:none;" onchange="handleMultipleFiles(event)">
+      <input type="file" id="fileInput" accept="image/*,.pdf,.jpg,.jpeg,.png,.webp,.bmp,.tif,.tiff,.heic,.heif,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt,.rtf,.odt,.psd,.cdr" multiple style="display:none;" onchange="handleMultipleFiles(event)">
 
 
       <!-- Upload Progress / Loading -->
@@ -1981,10 +1971,54 @@
       console.warn('Language init:', e);
     }
 
-    // ================= 🧭 3-STEP WIZARD CONTROLLER =================
+    // ================= 🧭 3-STEP WIZARD CONTROLLER + 1-BY-1 BACK HISTORY =================
     let currentStep = 1;
+    let _isPopNav = false;
+
+    try {
+      if (!history.state || typeof history.state.qpStep === 'undefined') {
+        history.replaceState({ qpStep: 1, qpUploaded: false, qpModal: null }, '');
+      }
+    } catch (e) {}
+
+    function pushStepHistory(step, hasUploaded) {
+      if (_isPopNav) return;
+      try {
+        const cur = history.state || {};
+        const upFlag = !!hasUploaded;
+        if (cur.qpStep !== step || cur.qpUploaded !== upFlag || cur.qpModal) {
+          history.pushState({ qpStep: step, qpUploaded: upFlag, qpModal: null }, '');
+        }
+      } catch (e) {}
+    }
+
+    function pushModalHistory(modalName) {
+      if (_isPopNav) return;
+      try {
+        const cur = history.state || {};
+        if (cur.qpModal !== modalName) {
+          history.pushState({
+            qpStep: currentStep,
+            qpUploaded: !!(typeof uploadedBatch !== 'undefined' && uploadedBatch.length > 0),
+            qpModal: modalName
+          }, '');
+        }
+      } catch (e) {}
+    }
+
+    function popModalHistoryIfActive(modalName) {
+      if (_isPopNav) return;
+      try {
+        if (history.state && history.state.qpModal === modalName) {
+          _isPopNav = true;
+          history.back();
+          setTimeout(() => { _isPopNav = false; }, 60);
+        }
+      } catch (e) {}
+    }
 
     function goToStep(step) {
+      const prevStep = currentStep;
       currentStep = step;
 
       // 1. Update Wizard Progress Bar
@@ -2074,6 +2108,12 @@
         if (statusCard) statusCard.style.display = 'block';
       }
 
+      if (!_isPopNav) {
+        const hasDocs = !!(typeof uploadedBatch !== 'undefined' && uploadedBatch.length > 0);
+        if (step > prevStep || (step === 1 && prevStep === 4)) {
+          pushStepHistory(step, hasDocs);
+        }
+      }
       window.scrollTo({ top: 0, behavior: 'smooth' });
     }
 
@@ -2220,6 +2260,7 @@
 
         renderUploadedBatch();
         calculateTotal();
+        pushStepHistory(1, true);
         const batchEl = document.getElementById('batchFilesContainer');
         if (batchEl) batchEl.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
       })
@@ -2351,6 +2392,7 @@
       perspectiveRawUrl = dataUrl;
       const modal = document.getElementById('cropModal');
       modal.style.display = 'flex';
+      pushModalHistory('crop');
 
       // Default to Original (Customer can choose Magic Clean or other filters if desired)
       currentEnhancePreset = 'original';
@@ -2506,6 +2548,7 @@
       const loupe = document.getElementById('cornerLoupe');
       if (loupe) loupe.style.display = 'none';
       perspectiveImg = null;
+      popModalHistoryIfActive('crop');
     }
 
     function drawPerspectiveCanvas() {
@@ -3648,6 +3691,7 @@
 
         renderUploadedBatch();
         calculateTotal();
+        pushStepHistory(1, true);
         const batchEl = document.getElementById('batchFilesContainer');
         if (batchEl) batchEl.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
       })
@@ -3787,6 +3831,7 @@
       img.style.display = 'block';
       img.src = url;
       modal.style.display = 'flex';
+      pushModalHistory('docPreview');
     }
 
     // Document Preview Controller - ONLY Selected Pages Preview
@@ -3829,12 +3874,14 @@
       
       updatePreviewPageDisplay();
       document.getElementById('docPreviewModal').style.display = 'flex';
+      pushModalHistory('docPreview');
     }
 
     function closeDocPreview() {
       document.getElementById('docPreviewModal').style.display = 'none';
       const openPdf = document.getElementById('openFullPdfLink');
       if (openPdf) openPdf.style.display = '';
+      popModalHistoryIfActive('docPreview');
     }
 
     function changePreviewPage(delta) {
@@ -4347,12 +4394,16 @@
 
     function openFeaturesTermsModal() {
       const modal = document.getElementById('featuresTermsModal');
-      if (modal) modal.style.display = 'flex';
+      if (modal) {
+        modal.style.display = 'flex';
+        pushModalHistory('features');
+      }
     }
 
     function closeFeaturesTermsModal() {
       const modal = document.getElementById('featuresTermsModal');
       if (modal) modal.style.display = 'none';
+      popModalHistoryIfActive('features');
     }
 
     function switchFeaturesTab(tab) {
@@ -4382,6 +4433,7 @@
       const modal = document.getElementById('trackOrderModal');
       if (modal) {
         modal.style.display = 'flex';
+        pushModalHistory('track');
         const input = document.getElementById('trackIdInput') || document.getElementById('trackQueryInput');
         if (input) input.focus();
       }
@@ -4390,6 +4442,7 @@
     function closeTrackModal() {
       const modal = document.getElementById('trackOrderModal');
       if (modal) modal.style.display = 'none';
+      popModalHistoryIfActive('track');
     }
 
     function executeTrackOrder() {
@@ -4594,11 +4647,67 @@
         `;
       }
       modal.style.display = 'flex';
+      pushModalHistory('policy');
     }
 
     function closePolicyModal() {
       document.getElementById('policyModal').style.display = 'none';
+      popModalHistoryIfActive('policy');
     }
+
+    // 1-by-1 Hardware/Browser Back Button Step Handler
+    window.addEventListener('popstate', function(event) {
+      _isPopNav = true;
+      try {
+        const docPrev = document.getElementById('docPreviewModal');
+        if (docPrev && docPrev.style.display === 'flex') {
+          docPrev.style.display = 'none';
+          const openPdf = document.getElementById('openFullPdfLink');
+          if (openPdf) openPdf.style.display = '';
+          return;
+        }
+        const cropM = document.getElementById('cropModal');
+        if (cropM && cropM.style.display === 'flex') {
+          cropM.style.display = 'none';
+          const loupe = document.getElementById('cornerLoupe');
+          if (loupe) loupe.style.display = 'none';
+          perspectiveImg = null;
+          return;
+        }
+        const featM = document.getElementById('featuresTermsModal');
+        if (featM && featM.style.display === 'flex') {
+          featM.style.display = 'none';
+          return;
+        }
+        const trackM = document.getElementById('trackOrderModal');
+        if (trackM && trackM.style.display === 'flex') {
+          trackM.style.display = 'none';
+          return;
+        }
+        const polM = document.getElementById('policyModal');
+        if (polM && polM.style.display === 'flex') {
+          polM.style.display = 'none';
+          return;
+        }
+
+        const st = event.state || { qpStep: 1, qpUploaded: false };
+        if (currentStep === 4) {
+          uploadedBatch = [];
+          renderUploadedBatch();
+          calculateTotal();
+          goToStep(1);
+        } else if (currentStep > 1) {
+          const targetStep = (st.qpStep && st.qpStep < currentStep) ? st.qpStep : (currentStep - 1);
+          goToStep(targetStep);
+        } else if (currentStep === 1 && typeof uploadedBatch !== 'undefined' && uploadedBatch.length > 0 && !st.qpUploaded) {
+          uploadedBatch = [];
+          renderUploadedBatch();
+          calculateTotal();
+        }
+      } finally {
+        setTimeout(() => { _isPopNav = false; }, 30);
+      }
+    });
   </script>
 </body>
 </html>
