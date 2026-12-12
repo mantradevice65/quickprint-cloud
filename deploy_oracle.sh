@@ -35,9 +35,9 @@ pip install -r requirements.txt
 
 mkdir -p "$APP_DIR/uploads" "$APP_DIR/previews" "$APP_DIR/thumbnails"
 
-# 4. Open HTTP (80) & HTTPS (443) persistently on Oracle Ubuntu iptables
-sudo iptables -C INPUT -p tcp --dport 80 -j ACCEPT 2>/dev/null || sudo iptables -I INPUT 6 -m state --state NEW -p tcp --dport 80 -j ACCEPT || sudo iptables -I INPUT 1 -p tcp --dport 80 -j ACCEPT
-sudo iptables -C INPUT -p tcp --dport 443 -j ACCEPT 2>/dev/null || sudo iptables -I INPUT 6 -m state --state NEW -p tcp --dport 443 -j ACCEPT || sudo iptables -I INPUT 1 -p tcp --dport 443 -j ACCEPT
+# 4. Open HTTP (80) & HTTPS (443) persistently BEFORE any REJECT rule on Oracle Ubuntu iptables
+sudo iptables -C INPUT -p tcp --dport 80 -j ACCEPT 2>/dev/null || sudo iptables -I INPUT 1 -m state --state NEW -p tcp --dport 80 -j ACCEPT
+sudo iptables -C INPUT -p tcp --dport 443 -j ACCEPT 2>/dev/null || sudo iptables -I INPUT 1 -m state --state NEW -p tcp --dport 443 -j ACCEPT
 sudo netfilter-persistent save || true
 
 # 5. Choose optimal Gunicorn workers by VM RAM
