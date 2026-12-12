@@ -40,11 +40,8 @@ sudo iptables -C INPUT -p tcp --dport 80 -j ACCEPT 2>/dev/null || sudo iptables 
 sudo iptables -C INPUT -p tcp --dport 443 -j ACCEPT 2>/dev/null || sudo iptables -I INPUT 1 -m state --state NEW -p tcp --dport 443 -j ACCEPT
 sudo netfilter-persistent save || true
 
-# 5. Choose optimal Gunicorn workers by VM RAM
-WORKERS=1
-if [ "$TOTAL_RAM_MB" -ge 1800 ]; then
-  WORKERS=2
-fi
+# 5. Choose optimal Gunicorn workers (2 workers with 2GB swap prevents drop during recycle)
+WORKERS=2
 
 sudo tee /etc/systemd/system/quickprint.service >/dev/null <<EOF
 [Unit]
@@ -55,7 +52,8 @@ After=network.target
 User=$USER
 WorkingDirectory=$APP_DIR
 Environment="PATH=$APP_DIR/venv/bin"
-ExecStart=$APP_DIR/venv/bin/gunicorn app:app --workers $WORKERS --threads 8 --worker-class gthread --max-requests 500 --max-requests-jitter 50 --timeout 120 --bind 127.0.0.1:8000
+Environment="QUICKPRINT_CLOUD_MODE=1"
+ExecStart=$APP_DIR/venv/bin/gunicorn app:app --workers $WORKERS --threads 8 --worker-class gthread --max-requests 5000 --max-requests-jitter 250 --timeout 120 --bind 127.0.0.1:8000
 Restart=always
 RestartSec=3
 

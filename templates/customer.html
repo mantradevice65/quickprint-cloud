@@ -3333,7 +3333,7 @@
 
             <!-- INSTANT AUTO-PREVIEW ON UPLOAD -->
             <div onclick="openDocPreview('${f.job_id}', '${escapeHtml(f.filename)}', ${f.page_count})" style="margin-top:10px; background:#f8fafc; border:1px solid #cbd5e1; border-radius:10px; padding:10px; text-align:center; cursor:pointer;">
-              <img src="${f.thumbnail_url}?t=${Date.now()}" style="max-width:100%; max-height:300px; object-fit:contain; border-radius:6px; box-shadow:0 2px 10px rgba(15,23,42,0.12); background:white; margin:0 auto; display:block;" onerror="this.onerror=null; this.src='/api/preview_page/${f.job_id}/1';">
+              <img src="${f.thumbnail_url}?t=${Date.now()}" style="max-width:100%; max-height:300px; object-fit:contain; border-radius:6px; box-shadow:0 2px 10px rgba(15,23,42,0.12); background:white; margin:0 auto; display:block;" onerror="this.onerror=null; this.src='/api/preview/${f.job_id}/1';">
               <div style="margin-top:6px; font-size:11px; font-weight:700; color:#0284c7;">
                 🔍 Tap preview to zoom${f.page_count > 1 ? ` or check all ${f.page_count} pages` : ''}
               </div>

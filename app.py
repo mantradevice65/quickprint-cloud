@@ -117,6 +117,17 @@ def save_config(cfg):
         print("[-] Error saving config:", e)
         return False
 
+def get_db(timeout=15.0):
+    """Returns a concurrency-safe SQLite connection with WAL mode and 15s busy timeout."""
+    conn = sqlite3.connect(DB_FILE, timeout=timeout)
+    try:
+        conn.execute("PRAGMA journal_mode=WAL;")
+        conn.execute("PRAGMA busy_timeout=15000;")
+        conn.execute("PRAGMA synchronous=NORMAL;")
+    except Exception:
+        pass
+    return conn
+
 SHOPS_REGISTRY_FILE = BASE_DIR / "shops_registry.json"
 
 def save_shops_registry():
@@ -126,7 +137,7 @@ def save_shops_registry():
     Ensures that newly registered kiosks, order counts, and earnings are backed up to disk.
     """
     try:
-        conn = sqlite3.connect(DB_FILE)
+        conn = get_db()
         conn.row_factory = sqlite3.Row
         c = conn.cursor()
         try:
@@ -175,7 +186,7 @@ def sync_shops_from_registry():
         with open(SHOPS_REGISTRY_FILE, "r", encoding="utf-8") as f:
             registry = json.load(f)
             
-        conn = sqlite3.connect(DB_FILE)
+        conn = get_db()
         c = conn.cursor()
         try:
             c.execute("ALTER TABLE shops ADD COLUMN lifetime_jobs INTEGER DEFAULT 0")
@@ -257,7 +268,7 @@ def save_registrations_registry():
     Ensures that new shop registrations submitted online are NEVER lost when Render redeploys.
     """
     try:
-        conn = sqlite3.connect(DB_FILE)
+        conn = get_db()
         conn.row_factory = sqlite3.Row
         c = conn.cursor()
         c.execute("SELECT * FROM registration_requests ORDER BY id ASC")
@@ -281,7 +292,7 @@ def sync_registrations_from_registry():
             reqs = json.load(f)
         if not reqs:
             return
-        conn = sqlite3.connect(DB_FILE)
+        conn = get_db()
         c = conn.cursor()
         restored = 0
         for r in reqs:
@@ -316,7 +327,7 @@ def sync_registrations_from_registry():
         print("[-] Error syncing from registrations_registry.json:", ex)
 
 def init_db():
-    conn = sqlite3.connect(DB_FILE)
+    conn = get_db()
     c = conn.cursor()
     c.execute("""
         CREATE TABLE IF NOT EXISTS jobs (
@@ -456,7 +467,7 @@ def init_db():
 
     # Self-heal: ensure primary shop has 5 counter capacity and clear dummy test machines
     try:
-        conn = sqlite3.connect(DB_FILE)
+        conn = get_db()
         c = conn.cursor()
         c.execute("UPDATE shops SET num_counters = 5 WHERE slug = 'karnataka-one'")
         c.execute("DELETE FROM kiosk_devices WHERE machine_id LIKE 'TEST_%'")
@@ -469,7 +480,7 @@ init_db()
 
 def get_shop_by_slug(slug):
     slug = (slug or "karnataka-one").strip().lower()
-    conn = sqlite3.connect(DB_FILE)
+    conn = get_db()
     conn.row_factory = sqlite3.Row
     c = conn.cursor()
     c.execute("SELECT * FROM shops WHERE slug = ? LIMIT 1", (slug,))
@@ -483,7 +494,7 @@ def get_shop_by_api_key(api_key):
     api_key = (api_key or '').strip()
     if not api_key:
         return None
-    conn = sqlite3.connect(DB_FILE)
+    conn = get_db()
     conn.row_factory = sqlite3.Row
     c = conn.cursor()
     c.execute("SELECT * FROM shops WHERE kiosk_api_key = ? LIMIT 1", (api_key,))
@@ -823,6 +834,22 @@ def parse_page_selection(page_range_str, total_pages):
     res = sorted(list(selected))
     return res if res else list(range(1, total_pages + 1))
 
+def compute_print_cost(print_type, selected_pages, color_pages_str, rate_bw, rate_color, copies):
+    """Computes accurate total print price supporting 'bw', 'color', and 'mixed' modes."""
+    ptype = (print_type or "bw").strip().lower()
+    if ptype == "bw":
+        return round(len(selected_pages) * rate_bw * copies, 2)
+    if ptype == "mixed":
+        color_set = set()
+        for tok in str(color_pages_str or "").split(","):
+            tok = tok.strip()
+            if tok.isdigit():
+                color_set.add(int(tok))
+        col_cnt = sum(1 for p in selected_pages if p in color_set)
+        bw_cnt = len(selected_pages) - col_cnt
+        return round(((bw_cnt * rate_bw) + (col_cnt * rate_color)) * copies, 2)
+    return round(len(selected_pages) * rate_color * copies, 2)
+
 def generate_id_card_a4(front_img_path, back_img_path, output_pdf_path):
     """Merges Front and Back ID cards onto a single A4 page with enlarged size and cutting borders."""
     A4_W, A4_H = 2480, 3508
@@ -1047,7 +1074,7 @@ def api_job_print(job_id):
     data = request.get_json(silent=True) or {}
     printer_name = data.get("printer_name")
     
-    conn = sqlite3.connect(DB_FILE)
+    conn = get_db()
     conn.row_factory = sqlite3.Row
     c = conn.cursor()
     c.execute("SELECT * FROM jobs WHERE id = ?", (job_id,))
@@ -1072,7 +1099,7 @@ def api_job_print(job_id):
 @app.route("/api/job/<job_id>/cancel", methods=["POST"])
 def api_job_cancel(job_id):
     """Shopkeeper rejects or cancels an order."""
-    conn = sqlite3.connect(DB_FILE)
+    conn = get_db()
     c = conn.cursor()
     c.execute("UPDATE jobs SET status = 'cancelled' WHERE id = ?", (job_id,))
     conn.commit()
@@ -1085,7 +1112,7 @@ def api_batch_print(batch_id):
     data = request.get_json(silent=True) or {}
     printer_name = data.get("printer_name")
     
-    conn = sqlite3.connect(DB_FILE)
+    conn = get_db()
     conn.row_factory = sqlite3.Row
     c = conn.cursor()
     c.execute("SELECT * FROM jobs WHERE batch_id = ?", (batch_id,))
@@ -1108,7 +1135,7 @@ def api_batch_print(batch_id):
 @app.route("/api/batch/<batch_id>/cancel", methods=["POST"])
 def api_batch_cancel(batch_id):
     """Shopkeeper rejects an entire batch order."""
-    conn = sqlite3.connect(DB_FILE)
+    conn = get_db()
     c = conn.cursor()
     c.execute("UPDATE jobs SET status = 'cancelled' WHERE batch_id = ?", (batch_id,))
     conn.commit()
@@ -1190,7 +1217,7 @@ def cloud_kiosk_sync_worker():
                                     local_status = "pending_cash"
 
                                 # 3. Save to local DB with final accurate status
-                                conn = sqlite3.connect(DB_FILE)
+                                conn = get_db()
                                 c = conn.cursor()
                                 c.execute("""
                                     INSERT OR REPLACE INTO jobs (
@@ -1233,10 +1260,9 @@ def render_keep_alive_worker():
             pass
         time.sleep(480) # 8 minutes
 
-IS_CLOUD = bool(os.environ.get('RENDER') or os.environ.get('PORT'))
-if not IS_CLOUD:
-    threading.Thread(target=cloud_kiosk_sync_worker, daemon=True).start()
-else:
+# quickprint_cloud/app.py is always the cloud server; never run local kiosk polling inside cloud workers.
+# Only run Render keep-alive ping if explicitly hosted on Render (RENDER env var set).
+if os.environ.get("RENDER"):
     threading.Thread(target=render_keep_alive_worker, daemon=True).start()
 
 
@@ -1397,7 +1423,7 @@ def upload_file():
         rate_bw = float(cfg.get("rate_bw", 5.0))
         rate_color = float(cfg.get("rate_color", 10.0))
     
-    conn = sqlite3.connect(DB_FILE)
+    conn = get_db()
     c = conn.cursor()
     
     results = []
@@ -1534,7 +1560,7 @@ def upload_id_card():
         rate_bw = float(cfg.get("rate_bw", 5.0))
         rate_color = float(cfg.get("rate_color", 10.0))
 
-    conn = sqlite3.connect(DB_FILE)
+    conn = get_db()
     c = conn.cursor()
     c.execute("""
         INSERT INTO jobs (id, batch_id, customer_name, filename, pdf_path, original_type, page_count, print_type, copies, page_range, total_price, status, printer_used, utr, created_at, color_pages, shop_slug)
@@ -1614,7 +1640,7 @@ def upload_2in1():
         rate_bw = float(cfg.get("rate_bw", 5.0))
         rate_color = float(cfg.get("rate_color", 10.0))
 
-    conn = sqlite3.connect(DB_FILE)
+    conn = get_db()
     c = conn.cursor()
     c.execute("""
         INSERT INTO jobs (id, batch_id, customer_name, filename, pdf_path, original_type, page_count, print_type, copies, page_range, total_price, status, printer_used, utr, created_at, color_pages, shop_slug)
@@ -1669,9 +1695,11 @@ def render_pdf_page():
         return jsonify({"error": "No file or job_id provided"}), 400
     
     try:
-        if len(doc) == 0:
+        total_pages = len(doc)
+        if total_pages == 0:
+            doc.close()
             return jsonify({"error": "Empty PDF"}), 400
-        page_idx = min(page_num, len(doc) - 1)
+        page_idx = min(page_num, total_pages - 1)
         pix = doc[page_idx].get_pixmap(dpi=200)
         png_bytes = pix.tobytes("png")
         data_uri = "data:image/png;base64," + base64.b64encode(png_bytes).decode("ascii")
@@ -1679,7 +1707,7 @@ def render_pdf_page():
         return jsonify({
             "success": True,
             "data_url": data_uri,
-            "total_pages": len(doc)
+            "total_pages": total_pages
         })
     except Exception as e:
         if doc:
@@ -1696,7 +1724,7 @@ def api_magic_filter():
     job_id = data.get("job_id", "").strip()
     apply_filter = bool(data.get("apply", True))
 
-    conn = sqlite3.connect(DB_FILE)
+    conn = get_db()
     c = conn.cursor()
     c.execute("SELECT original_type FROM jobs WHERE id = ?", (job_id,))
     row = c.fetchone()
@@ -1734,7 +1762,7 @@ def api_magic_filter():
             im.save(str(final_pdf_path), "PDF", resolution=300.0, quality=100)
             is_filtered = 0
 
-        conn = sqlite3.connect(DB_FILE)
+        conn = get_db()
         c = conn.cursor()
         c.execute("UPDATE jobs SET is_magic_filtered = ? WHERE id = ?", (is_filtered, job_id))
         conn.commit()
@@ -1756,7 +1784,7 @@ def api_crop_image():
     if not job_id:
         return jsonify({"success": False, "error": "No job_id provided"}), 400
 
-    conn = sqlite3.connect(DB_FILE)
+    conn = get_db()
     c = conn.cursor()
     c.execute("SELECT original_type FROM jobs WHERE id = ?", (job_id,))
     row = c.fetchone()
@@ -1989,7 +2017,7 @@ def api_unlock_pdf():
         rate_bw = float(cfg.get("rate_bw", 5.0))
         total_price = round(page_count * rate_bw, 2)
 
-        conn = sqlite3.connect(DB_FILE)
+        conn = get_db()
         c = conn.cursor()
         c.execute("""
             UPDATE jobs
@@ -2016,7 +2044,7 @@ def api_unlock_pdf():
 @app.route("/api/jobs", methods=["GET"])
 def api_get_jobs():
     shop_slug = request.args.get("shop_slug")
-    conn = sqlite3.connect(DB_FILE)
+    conn = get_db()
     conn.row_factory = sqlite3.Row
     c = conn.cursor()
     if shop_slug:
@@ -2058,7 +2086,7 @@ def submit_order():
         rate_bw = float(cfg.get("rate_bw", 5.0))
         rate_color = float(cfg.get("rate_color", 10.0))
     
-    conn = sqlite3.connect(DB_FILE)
+    conn = get_db()
     c = conn.cursor()
     c.execute("SELECT page_count, pdf_path, color_pages FROM jobs WHERE id = ?", (job_id,))
     row = c.fetchone()
@@ -2068,10 +2096,7 @@ def submit_order():
         
     page_count, pdf_path, cp_str = row
     selected_pages = parse_page_selection(page_range, page_count)
-    active_pages = len(selected_pages)
-    
-    rate = rate_bw if print_type == "bw" else rate_color
-    total_price = round(active_pages * rate * copies, 2)
+    total_price = compute_print_cost(print_type, selected_pages, cp_str, rate_bw, rate_color, copies)
     
     payment_mode = data.get("payment_mode", "upi")
     if payment_mode == "cash" or utr == "CASH AT COUNTER":
@@ -2119,7 +2144,6 @@ def submit_batch_order():
         cfg = load_config()
         rate_bw = float(cfg.get("rate_bw", 5.0))
         rate_color = float(cfg.get("rate_color", 10.0))
-    rate = rate_bw if print_type == "bw" else rate_color
     
     payment_mode = data.get("payment_mode", "upi")
     if payment_mode == "cash" or utr == "CASH AT COUNTER":
@@ -2129,20 +2153,20 @@ def submit_batch_order():
         batch_status = "pending_kiosk_sync"
 
     batch_id = f"BATCH-{uuid.uuid4().hex[:6].upper()}"
-    conn = sqlite3.connect(DB_FILE)
+    conn = get_db()
     c = conn.cursor()
     
     total_price = 0.0
     for item in items:
         job_id = item.get("job_id")
         page_range = item.get("page_range", "all")
-        c.execute("SELECT page_count, pdf_path FROM jobs WHERE id = ?", (job_id,))
+        c.execute("SELECT page_count, pdf_path, color_pages FROM jobs WHERE id = ?", (job_id,))
         row = c.fetchone()
         if not row:
             continue
-        p_cnt, item_pdf_path = row
+        p_cnt, item_pdf_path, cp_str = row
         sel_pages = parse_page_selection(page_range, p_cnt)
-        item_cost = round(len(sel_pages) * rate * copies, 2)
+        item_cost = compute_print_cost(print_type, sel_pages, cp_str, rate_bw, rate_color, copies)
         total_price += item_cost
         
         c.execute("""
@@ -2162,7 +2186,7 @@ def submit_batch_order():
         "batch_id": batch_id,
         "tracking_id": tracking_id,
         "total_price": round(total_price, 2),
-        "status": "pending_kiosk_sync"
+        "status": batch_status
     })
 
 # ==================== Razorpay Routes ====================
@@ -2267,9 +2291,8 @@ def api_razorpay_verify_payment():
         return jsonify({"error": "Invalid signature verification failed"}), 400
         
     utr_string = f"RZP:{payment_id}"
-    rate = rate_bw if print_type == "bw" else rate_color
     
-    conn = sqlite3.connect(DB_FILE)
+    conn = get_db()
     c = conn.cursor()
     
     total_cost = 0.0
@@ -2281,13 +2304,13 @@ def api_razorpay_verify_payment():
         for it in items:
             job_id = it.get("job_id")
             page_range = str(it.get("page_range", "all")).strip() or "all"
-            c.execute("SELECT page_count, pdf_path FROM jobs WHERE id = ?", (job_id,))
+            c.execute("SELECT page_count, pdf_path, color_pages FROM jobs WHERE id = ?", (job_id,))
             row = c.fetchone()
             if not row:
                 continue
-            orig_p_cnt, pdf_path = row
+            orig_p_cnt, pdf_path, cp_str = row
             sel_pages = parse_page_selection(page_range, orig_p_cnt)
-            cost = round(len(sel_pages) * rate * copies, 2)
+            cost = compute_print_cost(print_type, sel_pages, cp_str, rate_bw, rate_color, copies)
             total_cost += cost
             c.execute("""
                 UPDATE jobs
@@ -2299,12 +2322,12 @@ def api_razorpay_verify_payment():
     else:
         target_job_id = data.get("job_id")
         page_range = str(data.get("page_range", "all")).strip() or "all"
-        c.execute("SELECT page_count, pdf_path FROM jobs WHERE id = ?", (target_job_id,))
+        c.execute("SELECT page_count, pdf_path, color_pages FROM jobs WHERE id = ?", (target_job_id,))
         row = c.fetchone()
         if row:
-            orig_p_cnt, pdf_path = row
+            orig_p_cnt, pdf_path, cp_str = row
             sel_pages = parse_page_selection(page_range, orig_p_cnt)
-            cost = round(len(sel_pages) * rate * copies, 2)
+            cost = compute_print_cost(print_type, sel_pages, cp_str, rate_bw, rate_color, copies)
             total_cost = cost
             c.execute("""
                 UPDATE jobs
@@ -2344,7 +2367,7 @@ def api_track_order(query_id):
     else:
         clean_suffix = clean_id
 
-    conn = sqlite3.connect(DB_FILE)
+    conn = get_db()
     conn.row_factory = sqlite3.Row
     c = conn.cursor()
     c.execute("""
@@ -2406,7 +2429,7 @@ def require_super_admin(f):
 @app.route("/api/super/shops", methods=["GET"])
 @require_super_admin
 def api_super_get_shops():
-    conn = sqlite3.connect(DB_FILE)
+    conn = get_db()
     conn.row_factory = sqlite3.Row
     c = conn.cursor()
     c.execute("SELECT * FROM shops ORDER BY id ASC")
@@ -2451,7 +2474,7 @@ def api_super_get_shops():
 @require_super_admin
 def api_super_reset_devices(slug):
     """Releases all hardware/machine ID locks for a shop (e.g. if shop changes their PC)."""
-    conn = sqlite3.connect(DB_FILE)
+    conn = get_db()
     c = conn.cursor()
     c.execute("DELETE FROM kiosk_devices WHERE shop_slug = ?", (slug,))
     conn.commit()
@@ -2471,7 +2494,7 @@ def api_super_create_shop():
     if not slug:
         slug = f"shop-{uuid.uuid4().hex[:6]}"
         
-    conn = sqlite3.connect(DB_FILE)
+    conn = get_db()
     c = conn.cursor()
     c.execute("SELECT id FROM shops WHERE slug = ?", (slug,))
     if c.fetchone():
@@ -2524,7 +2547,7 @@ def api_super_renew_shop(slug):
     data = request.get_json(silent=True) or {}
     duration = data.get("duration", "365")
     
-    conn = sqlite3.connect(DB_FILE)
+    conn = get_db()
     c = conn.cursor()
     c.execute("SELECT subscription_expiry FROM shops WHERE slug = ?", (slug,))
     row = c.fetchone()
@@ -2558,7 +2581,7 @@ def api_super_renew_shop(slug):
 @app.route("/api/super/shops/<slug>/toggle", methods=["POST"])
 @require_super_admin
 def api_super_toggle_shop(slug):
-    conn = sqlite3.connect(DB_FILE)
+    conn = get_db()
     c = conn.cursor()
     c.execute("SELECT is_active FROM shops WHERE slug = ?", (slug,))
     row = c.fetchone()
@@ -2592,7 +2615,7 @@ def api_super_update_shop(slug):
     razorpay_key_secret = (data.get("razorpay_key_secret") or "").strip()
     num_counters = max(1, min(10, int(data.get("num_counters") or 1)))
     
-    conn = sqlite3.connect(DB_FILE)
+    conn = get_db()
     c = conn.cursor()
     c.execute("SELECT id FROM shops WHERE slug = ?", (slug,))
     if not c.fetchone():
@@ -2617,7 +2640,7 @@ def api_super_update_shop(slug):
 def api_super_delete_shop(slug):
     if slug == "karnataka-one":
         return jsonify({"success": False, "error": "Cannot delete primary kiosk 'karnataka-one'"}), 400
-    conn = sqlite3.connect(DB_FILE)
+    conn = get_db()
     c = conn.cursor()
     c.execute("DELETE FROM shops WHERE slug = ?", (slug,))
     conn.commit()
@@ -2638,7 +2661,7 @@ def api_super_sync_vault():
     if not isinstance(vault_shops, list):
         return jsonify({"success": False, "error": "Invalid payload"}), 400
 
-    conn = sqlite3.connect(DB_FILE)
+    conn = get_db()
     c = conn.cursor()
     restored = 0
     for s in vault_shops:
@@ -2696,7 +2719,7 @@ def api_super_backup_shops():
         with open(SHOPS_REGISTRY_FILE, "r", encoding="utf-8") as f:
             registry_data = json.load(f)
     else:
-        conn = sqlite3.connect(DB_FILE)
+        conn = get_db()
         conn.row_factory = sqlite3.Row
         c = conn.cursor()
         c.execute("SELECT * FROM shops ORDER BY id ASC")
@@ -2744,7 +2767,7 @@ def api_submit_registration():
     clean_phone = re.sub(r'\D', '', phone)[-10:]
     now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
-    conn = sqlite3.connect(DB_FILE)
+    conn = get_db()
     c = conn.cursor()
     c.execute("""
         INSERT INTO registration_requests (shop_name, owner_name, phone, city, shop_address, taluk, district, plan_type, status, created_at)
@@ -2765,7 +2788,7 @@ def api_submit_registration():
 @app.route("/api/super/registration_requests", methods=["GET"])
 @require_super_admin
 def api_super_get_registration_requests():
-    conn = sqlite3.connect(DB_FILE)
+    conn = get_db()
     conn.row_factory = sqlite3.Row
     c = conn.cursor()
     c.execute("SELECT * FROM registration_requests ORDER BY id DESC LIMIT 100")
@@ -2785,7 +2808,7 @@ def api_super_sync_registrations_vault():
     if not vault_requests:
         return jsonify({"success": True, "restored": 0})
 
-    conn = sqlite3.connect(DB_FILE)
+    conn = get_db()
     c = conn.cursor()
     restored = 0
     for r in vault_requests:
@@ -2845,7 +2868,7 @@ def api_super_quick_add_shop():
 
     clean_phone = re.sub(r'\D', '', phone)[-10:]
 
-    conn = sqlite3.connect(DB_FILE)
+    conn = get_db()
     conn.row_factory = sqlite3.Row
     c = conn.cursor()
 
@@ -2920,7 +2943,7 @@ def api_super_approve_registration(req_id):
     months = int(data.get("months", 1))
     plan_type = f"{months}_month" if months == 1 else f"{months}_months"
 
-    conn = sqlite3.connect(DB_FILE)
+    conn = get_db()
     conn.row_factory = sqlite3.Row
     c = conn.cursor()
     c.execute("SELECT * FROM registration_requests WHERE id = ?", (req_id,))
@@ -3005,7 +3028,7 @@ def api_super_approve_registration(req_id):
 @app.route("/api/super/registration_requests/<int:req_id>/reject", methods=["POST"])
 @require_super_admin
 def api_super_reject_registration(req_id):
-    conn = sqlite3.connect(DB_FILE)
+    conn = get_db()
     c = conn.cursor()
     c.execute("UPDATE registration_requests SET status = 'rejected' WHERE id = ?", (req_id,))
     conn.commit()
@@ -3031,7 +3054,7 @@ def api_kiosk_activate():
     if not api_key:
         return jsonify({"success": False, "error": "Kiosk API Key is required"}), 400
 
-    conn = sqlite3.connect(DB_FILE)
+    conn = get_db()
     conn.row_factory = sqlite3.Row
     c = conn.cursor()
     c.execute("SELECT * FROM shops WHERE kiosk_api_key = ? LIMIT 1", (api_key,))
@@ -3183,7 +3206,7 @@ def kiosk_pending_jobs():
     m_num = re.search(r'\d+', counter_name)
     counter_num = int(m_num.group(0)) if m_num else 1
 
-    conn = sqlite3.connect(DB_FILE)
+    conn = get_db()
     conn.row_factory = sqlite3.Row
     c = conn.cursor()
 
@@ -3283,7 +3306,7 @@ def kiosk_download_job(job_id):
         
     fpath = UPLOAD_FOLDER / f"{job_id}.pdf"
     if not fpath.exists():
-        conn = sqlite3.connect(DB_FILE)
+        conn = get_db()
         c = conn.cursor()
         c.execute("SELECT pdf_path, filename, shop_slug FROM jobs WHERE id = ?", (job_id,))
         row = c.fetchone()
@@ -3312,15 +3335,21 @@ def purge_job_document_files(job_id, delay_seconds=1):
                 except Exception as ex:
                     print(f"[-] Cloud purge upload error for {p}:", ex)
                     
-            # Delete all matching thumbnails
+            # Delete all matching thumbnails & cached page previews
             for p in THUMBNAIL_FOLDER.glob(f"*{job_id}*"):
                 try:
                     p.unlink(missing_ok=True)
                 except Exception as ex:
                     print(f"[-] Cloud purge thumbnail error for {p}:", ex)
 
+            for p in PREVIEWS_FOLDER.glob(f"*{job_id}*"):
+                try:
+                    p.unlink(missing_ok=True)
+                except Exception as ex:
+                    print(f"[-] Cloud purge preview error for {p}:", ex)
+
             # Clear pdf_path in database to prevent unauthorized retrieval
-            conn = sqlite3.connect(DB_FILE)
+            conn = get_db()
             c = conn.cursor()
             c.execute("UPDATE jobs SET pdf_path = '' WHERE id = ?", (job_id,))
             conn.commit()
@@ -3339,10 +3368,15 @@ def cleanup_old_jobs(days=30):
     try:
         cutoff = datetime.now() - timedelta(days=days)
         cutoff_str = cutoff.strftime("%Y-%m-%d %H:%M:%S")
+        abandoned_cutoff = (datetime.now() - timedelta(hours=24)).strftime("%Y-%m-%d %H:%M:%S")
 
-        conn = sqlite3.connect(DB_FILE)
+        conn = get_db()
         c = conn.cursor()
-        c.execute("SELECT id, pdf_path FROM jobs WHERE created_at < ?", (cutoff_str,))
+        c.execute("""
+            SELECT id, pdf_path FROM jobs
+            WHERE created_at < ?
+               OR (status IN ('awaiting_payment', 'locked') AND created_at < ?)
+        """, (cutoff_str, abandoned_cutoff))
         old_jobs = c.fetchall()
 
         for job_id, pdf_path in old_jobs:
@@ -3351,18 +3385,18 @@ def cleanup_old_jobs(days=30):
                     os.remove(pdf_path)
             except Exception:
                 pass
-            for p in UPLOAD_FOLDER.glob(f"*{job_id}*"):
-                try:
-                    p.unlink(missing_ok=True)
-                except Exception:
-                    pass
-            for p in THUMBNAIL_FOLDER.glob(f"*{job_id}*"):
-                try:
-                    p.unlink(missing_ok=True)
-                except Exception:
-                    pass
+            for folder in (UPLOAD_FOLDER, THUMBNAIL_FOLDER, PREVIEWS_FOLDER):
+                for p in folder.glob(f"*{job_id}*"):
+                    try:
+                        p.unlink(missing_ok=True)
+                    except Exception:
+                        pass
 
-        c.execute("DELETE FROM jobs WHERE created_at < ?", (cutoff_str,))
+        c.execute("""
+            DELETE FROM jobs
+            WHERE created_at < ?
+               OR (status IN ('awaiting_payment', 'locked') AND created_at < ?)
+        """, (cutoff_str, abandoned_cutoff))
         conn.commit()
         conn.close()
         if old_jobs:
@@ -3394,7 +3428,7 @@ def kiosk_ack_job(job_id):
     if new_status == "completed":
         new_status = "printed"
     
-    conn = sqlite3.connect(DB_FILE)
+    conn = get_db()
     c = conn.cursor()
     c.execute("UPDATE jobs SET status = ? WHERE id = ?", (new_status, job_id))
     conn.commit()
