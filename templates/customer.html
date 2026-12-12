@@ -992,24 +992,23 @@
         <span id="lblStep1DocTitle">Upload Documents (PDF / Images)</span>
       </div>
 
-      <!-- 2 Quick Upload Source Shortcuts (Clean & Fast) -->
-      <div style="display:grid; grid-template-columns: 1fr 1fr; gap:10px; margin-bottom:12px;">
-        <button type="button" class="action-btn" onclick="document.getElementById('fileInput').click()" style="background:#eff6ff; border-color:#bfdbfe; color:#1d4ed8; font-size:12px; padding:12px 8px; flex-direction:column; gap:4px; border-radius:12px; font-weight:800;">
-          <span style="font-size:22px;">📁</span>
-          <span id="lblBtnPhoneFiles">Phone Files / Gallery</span>
-        </button>
-        <button type="button" class="action-btn" onclick="document.getElementById('cameraInput').click()" style="background:#fefce8; border-color:#fde047; color:#a16207; font-size:12px; padding:12px 8px; flex-direction:column; gap:4px; border-radius:12px; font-weight:800;">
-          <span style="font-size:22px;">📸</span>
-          <span id="lblBtnCameraScan">Camera Photo Scan</span>
-        </button>
-      </div>
-      <input type="file" id="cameraInput" accept="image/*" capture="environment" style="display:none;" onchange="handleMultipleFiles(event)">
-
+      <!-- UNIFIED TAP TO UPLOAD DOCUMENTS BOX (Includes Files/Gallery + Camera inside one box) -->
       <div class="upload-zone" id="dropZone" onclick="document.getElementById('fileInput').click()">
         <div class="upload-icon">📄</div>
         <h3 id="dropZoneTitle">Tap to Upload Documents</h3>
-        <p id="dropZoneSub">Supports ALL Files: PDF, Photos, PSD, CDR, HEIC, Word, Excel & more (Multi-Files)</p>
+        <p id="dropZoneSub">Supports ALL Files: PDF, Photos, PSD, CDR, HEIC, Word, Excel &amp; more (Multi-Files)</p>
+        <div style="display:grid; grid-template-columns: 1fr 1fr; gap:10px; margin-top:16px;">
+          <button type="button" class="action-btn" onclick="event.stopPropagation(); document.getElementById('fileInput').click();" style="background:#eff6ff; border-color:#bfdbfe; color:#1d4ed8; font-size:12px; padding:10px 8px; flex-direction:column; gap:4px; border-radius:12px; font-weight:800;">
+            <span style="font-size:20px;">📁</span>
+            <span id="lblBtnPhoneFiles">Phone Files / Gallery</span>
+          </button>
+          <button type="button" class="action-btn" onclick="event.stopPropagation(); document.getElementById('cameraInput').click();" style="background:#fefce8; border-color:#fde047; color:#a16207; font-size:12px; padding:10px 8px; flex-direction:column; gap:4px; border-radius:12px; font-weight:800;">
+            <span style="font-size:20px;">📸</span>
+            <span id="lblBtnCameraScan">Camera Photo Scan</span>
+          </button>
+        </div>
       </div>
+      <input type="file" id="cameraInput" accept="image/*" capture="environment" style="display:none;" onchange="handleMultipleFiles(event)">
       <input type="file" id="fileInput" accept="*/*" multiple style="display:none;" onchange="handleMultipleFiles(event)">
 
 
@@ -1021,13 +1020,18 @@
 
       <!-- Multi-File Batch Container -->
       <div id="batchFilesContainer" style="display:none; margin-top:14px;">
-        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px;">
+        <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:12px; flex-wrap:wrap;">
           <span style="font-size:14px; font-weight:800; color:var(--text);">
             📁 Uploaded Documents (<span id="batchCountBadge">0</span>)
           </span>
-          <button type="button" class="action-btn" style="padding:6px 12px; font-size:12px; color:var(--primary); border-color:#93c5fd; background:#eff6ff;" onclick="document.getElementById('fileInput').click()">
-            ➕ Add More Files
-          </button>
+          <div style="display:flex; gap:6px;">
+            <button type="button" class="action-btn" style="padding:6px 10px; font-size:12px; color:#a16207; border-color:#fde047; background:#fefce8;" onclick="document.getElementById('cameraInput').click()">
+              📸 Camera
+            </button>
+            <button type="button" class="action-btn" style="padding:6px 12px; font-size:12px; color:var(--primary); border-color:#93c5fd; background:#eff6ff;" onclick="document.getElementById('fileInput').click()">
+              ➕ Add More Files
+            </button>
+          </div>
         </div>
         <div id="batchFilesList" style="display:flex; flex-direction:column; gap:12px;"></div>
 
@@ -2216,6 +2220,8 @@
 
         renderUploadedBatch();
         calculateTotal();
+        const batchEl = document.getElementById('batchFilesContainer');
+        if (batchEl) batchEl.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
       })
       .catch((err) => {
         document.getElementById('uploadLoader').style.display = 'none';
@@ -3282,6 +3288,14 @@
               </div>
             </div>
 
+            <!-- INSTANT AUTO-PREVIEW ON UPLOAD -->
+            <div onclick="openDocPreview('${f.job_id}', '${escapeHtml(f.filename)}', ${f.page_count})" style="margin-top:10px; background:#f8fafc; border:1px solid #cbd5e1; border-radius:10px; padding:10px; text-align:center; cursor:pointer;">
+              <img src="${f.thumbnail_url}?t=${Date.now()}" style="max-width:100%; max-height:300px; object-fit:contain; border-radius:6px; box-shadow:0 2px 10px rgba(15,23,42,0.12); background:white; margin:0 auto; display:block;" onerror="this.onerror=null; this.src='/api/preview_page/${f.job_id}/1';">
+              <div style="margin-top:6px; font-size:11px; font-weight:700; color:#0284c7;">
+                🔍 Tap preview to zoom${f.page_count > 1 ? ` or check all ${f.page_count} pages` : ''}
+              </div>
+            </div>
+
             <!-- Free-Style Crop for Images -->
             ${(f.is_image || f.page_count === 1) ? `
               <div style="margin-top:8px; padding-top:8px; border-top:1px dashed #e2e8f0; background:#f8fafc; border-radius:8px; padding:6px 10px; display:flex; flex-direction:column; gap:6px;">
@@ -3634,6 +3648,8 @@
 
         renderUploadedBatch();
         calculateTotal();
+        const batchEl = document.getElementById('batchFilesContainer');
+        if (batchEl) batchEl.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
       })
       .catch(() => {
         if (btn) {
